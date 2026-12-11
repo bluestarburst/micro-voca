@@ -27,7 +27,7 @@
       <div class="paper-heading">
         <h1>Compressing tiny-voca<br>for CPU Inference</h1>
         <p class="author">Bryant Hargreaves</p>
-        <p class="summary">A 1.66M-parameter speech model that keeps tiny-voca’s source-filter head and replaces acoustic-frame attention with ConvNeXt.</p>
+        <p class="summary">A 1.66M-parameter English voice for realtime use on a CPU. It keeps tiny-voca's source-filter head and replaces acoustic-frame attention with ConvNeXt.</p>
         <div class="actions">
           <a class="button primary" href="assets/paper.pdf">Read the paper <span aria-hidden="true">↗</span></a>
           <a class="button" href="https://github.com/bluestarburst/micro-voca/releases/tag/v1.0.0">Download weights <span aria-hidden="true">↗</span></a>
@@ -45,7 +45,7 @@
   <main id="main" class="wrap">
     <section class="section abstract" aria-labelledby="abstract-title">
       <h2 id="abstract-title">Abstract</h2>
-      <p>We compared a Vocos post-filter with three smaller backbones for English tiny-voca. Fine-tuning Vocos lowered mean UTMOS from 4.35 to 3.25 and more than halved CPU throughput in PyTorch eager mode. The distilled ConvNeXt model had the highest mean UTMOS of the smaller models, scoring 4.335 versus 4.354 for the original tiny-voca. On utterances around 40 seconds, it reached 155× realtime with four ONNX Runtime threads. The original model reached 16×.</p>
+      <p>I like building realtime systems, and for speech on a CPU the smaller the model, the closer it gets to answering without a noticeable wait. tiny-voca is a 4.54M-parameter English text-to-speech model that already runs faster than realtime on a CPU. I wanted to see how much smaller it could get before it sounded worse, and whether a smaller version could stay fast on long passages, where its frame-level Transformer layers slow down with every extra second of audio. A Vocos post-filter, borrowed from a German tiny-voca adaptation, made things worse: mean UTMOS fell from 4.35 to 3.25 and CPU throughput more than halved. I then replaced the frame-level Transformers with ConvNeXt blocks, whose cost grows linearly with length, and trained the new model with the original as its teacher. It has 1.66M parameters, 37% of the original, and scores 4.335 UTMOS on 200 held-out utterances against the original's 4.354, ahead of a Transformer of similar size (4.317). On 40-second utterances it runs at 155× realtime on four CPU threads, where the original manages 16×. When shrinking a small speech model, the layers that run once per acoustic frame are the place to start.</p>
     </section>
 
     <section id="audio" class="section" aria-labelledby="audio-title">
@@ -165,7 +165,7 @@
     <section id="training" class="section" aria-labelledby="training-title">
       <div class="section-heading">
         <h2 id="training-title">Training</h2>
-        <p>Each run used one RTX 4090, 16,018 training utterances and 104,737 steps. Adversarial training began at step 8,000. We chose checkpoints by mean <code>val_50</code> UTMOS.</p>
+        <p>Each run used one RTX 4090, 16,018 training utterances and 104,737 steps. Adversarial training began at step 8,000. I chose checkpoints by mean <code>val_50</code> UTMOS.</p>
       </div>
       <div class="table-wrap" role="region" aria-label="Training statistics" tabindex="0">
         <table>
@@ -203,7 +203,7 @@
           </tbody>
         </table>
       </div>
-      <p class="result-note">For ConvNeXt + distillation, the paired mean UTMOS difference from the baseline was −0.019 (95% bootstrap CI [−0.046, +0.007]). Its INT8 export scored 4.323.</p>
+      <p class="result-note">For ConvNeXt + distillation, the paired mean UTMOS difference from the baseline was −0.019 (95% bootstrap CI [−0.046, +0.007]). A Wilcoxon signed-rank test on the same pairs gives p = 0.034, so this is a small loss rather than none. Its INT8 export scored 4.323.</p>
       <figure>
         <img src="assets/length-scaling.png" alt="At about 40 seconds, ConvNeXt plus distillation reaches 155 times realtime, Small Transformer reaches 20 times, and the baseline reaches 16 times." width="2220" height="1020" loading="lazy">
         <figcaption>CPU latency and throughput as utterances get longer. At about 40 seconds, median latency was 283 ms for the distilled model, 2,114 ms for Small Transformer, and 2,625 ms for the baseline.</figcaption>
