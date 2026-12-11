@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="micro-voca is a 1.66M-parameter English text-to-speech model for CPU inference. Compare audio samples, training curves, and CPU benchmarks.">
+  <meta name="citation_title" content="Compressing tiny-voca for CPU Inference">
+  <meta name="citation_author" content="Hargreaves, Bryant">
+  <meta name="citation_publication_date" content="2026">
+  <meta name="theme-color" content="#f4f7f2">
+  <title>micro-voca — Compressing tiny-voca for CPU Inference</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="audio.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="hero">
+    <div class="wrap">
+      <nav class="navigation" aria-label="On this page">
+        <a class="wordmark" href="./">micro-voca</a>
+        <div>
+          <a href="#audio">Audio</a>
+          <a href="#training">Training</a>
+          <a href="#results">Results</a>
+        </div>
+      </nav>
+      <div class="paper-heading">
+        <h1>Compressing tiny-voca<br>for CPU Inference</h1>
+        <p class="author">Bryant Hargreaves</p>
+        <p class="summary">A 1.66M-parameter speech model that keeps tiny-voca’s source-filter head and replaces acoustic-frame attention with ConvNeXt.</p>
+        <div class="actions">
+          <a class="button primary" href="assets/paper.pdf">Read the paper <span aria-hidden="true">↗</span></a>
+          <a class="button" href="https://github.com/bluestarburst/micro-voca">GitHub <span aria-hidden="true">↗</span></a>
+        </div>
+      </div>
+      <dl class="highlights">
+        <div><dt>Inference parameters</dt><dd>1.66M</dd></div>
+        <div><dt>INT8 ONNX size</dt><dd>4.94 <span>MB</span></dd></div>
+        <div><dt>Realtime at ~40 seconds</dt><dd>155<span>×</span></dd></div>
+      </dl>
+    </div>
+  </header>
+
+  <main id="main" class="wrap">
+    <section class="section abstract" aria-labelledby="abstract-title">
+      <h2 id="abstract-title">Abstract</h2>
+      <p>We compared a Vocos post-filter with three smaller backbones for English tiny-voca. Fine-tuning Vocos lowered mean UTMOS from 4.35 to 3.25 and more than halved CPU throughput in PyTorch eager mode. The distilled ConvNeXt model had the highest mean UTMOS of the smaller models, scoring 4.335 versus 4.354 for the original tiny-voca. On utterances around 40 seconds, it reached 155× realtime with four ONNX Runtime threads. The original model reached 16×.</p>
+    </section>
+
+    <section id="audio" class="section" aria-labelledby="audio-title">
+      <div class="section-heading">
+        <h2 id="audio-title">Audio demos</h2>
+        <p>The same prompts spoken by the original tiny-voca and the distilled ConvNeXt model. Both voices are synthetic.</p>
+      </div>
+      <div class="demo-grid">
+        <article class="demo">
+          <div>
+            <h3 class="voice">Voice F2</h3>
+            <blockquote>Cold and breezy, with a high near forty-two degrees.</blockquote>
+          </div>
+          <div class="players">
+            <div><p>tiny-voca baseline</p><audio controls preload="none" aria-label="tiny-voca baseline, voice F2" src="assets/audio/F2_00_baseline.wav"></audio></div>
+            <div><p>micro-voca (ConvNeXt + KD)</p><audio controls preload="none" aria-label="micro-voca (ConvNeXt + KD), voice F2" src="assets/audio/F2_00_convnext.wav"></audio></div>
+          </div>
+        </article>
+        <article class="demo">
+          <div>
+            <h3 class="voice">Voice M2</h3>
+            <blockquote>Are we still on for the review at three?</blockquote>
+          </div>
+          <div class="players">
+            <div><p>tiny-voca baseline</p><audio controls preload="none" aria-label="tiny-voca baseline, voice M2" src="assets/audio/M2_00_baseline.wav"></audio></div>
+            <div><p>micro-voca (ConvNeXt + KD)</p><audio controls preload="none" aria-label="micro-voca (ConvNeXt + KD), voice M2" src="assets/audio/M2_00_convnext.wav"></audio></div>
+          </div>
+        </article>
+        <article class="demo">
+          <div>
+            <h3 class="voice">Voice F2</h3>
+            <blockquote>"That child is Lord Fermain Clancharlie, the only legitimate son of Lord Linnaeus Clancharlie, Baron Clancharlie and Hunkerville, Marquis of Corleone in Sicily, a peer of England, and of Ann Bradshaw, his wife, both deceased.</blockquote>
+          </div>
+          <div class="players">
+            <div><p>tiny-voca baseline</p><audio controls preload="none" aria-label="tiny-voca baseline, voice F2" src="assets/audio/F2_02_baseline.wav"></audio></div>
+            <div><p>micro-voca (ConvNeXt + KD)</p><audio controls preload="none" aria-label="micro-voca (ConvNeXt + KD), voice F2" src="assets/audio/F2_02_convnext.wav"></audio></div>
+          </div>
+        </article>
+        <article class="demo">
+          <div>
+            <h3 class="voice">Voice M2</h3>
+            <blockquote>Which bus goes downtown on Sunday mornings?</blockquote>
+          </div>
+          <div class="players">
+            <div><p>tiny-voca baseline</p><audio controls preload="none" aria-label="tiny-voca baseline, voice M2" src="assets/audio/M2_01_baseline.wav"></audio></div>
+            <div><p>micro-voca (ConvNeXt + KD)</p><audio controls preload="none" aria-label="micro-voca (ConvNeXt + KD), voice M2" src="assets/audio/M2_01_convnext.wav"></audio></div>
+          </div>
+        </article>
+      </div>
+      <details>
+        <summary>Listen to six more pairs</summary>
+        <div class="demo-grid">
+        <article class="demo">
+          <div>
+            <h3 class="voice">Voice F2</h3>
+            <blockquote>I treated her as if she had human sympathies, in the hope that they might be generated somehow.</blockquote>
+          </div>
+          <div class="players">
+            <div><p>tiny-voca baseline</p><audio controls preload="none" aria-label="tiny-voca baseline, voice F2" src="assets/audio/F2_01_baseline.wav"></audio></div>
+            <div><p>micro-voca (ConvNeXt + KD)</p><audio controls preload="none" aria-label="micro-voca (ConvNeXt + KD), voice F2" src="assets/audio/F2_01_convnext.wav"></audio></div>
+          </div>
+        </article>
+        <article class="demo">
+          <div>
+            <h3 class="voice">Voice F2</h3>
+            <blockquote>She was intelligent and generous; it was a fine free nature; but what was she going to do with herself?</blockquote>
+          </div>
+          <div class="players">
+            <div><p>tiny-voca baseline</p><audio controls preload="none" aria-label="tiny-voca baseline, voice F2" src="assets/audio/F2_03_baseline.wav"></audio></div>
+            <div><p>micro-voca (ConvNeXt + KD)</p><audio controls preload="none" aria-label="micro-voca (ConvNeXt + KD), voice F2" src="assets/audio/F2_03_convnext.wav"></audio></div>
+          </div>
+        </article>
+        <article class="demo">
+          <div>
+            <h3 class="voice">Voice F2</h3>
+            <blockquote>While we have been occupied in catching him, his two sons, Ali and Nari, transformed into wolves by their evil passions, have fought with and destroyed each other.</blockquote>
+          </div>
+          <div class="players">
+            <div><p>tiny-voca baseline</p><audio controls preload="none" aria-label="tiny-voca baseline, voice F2" src="assets/audio/F2_04_baseline.wav"></audio></div>
+            <div><p>micro-voca (ConvNeXt + KD)</p><audio controls preload="none" aria-label="micro-voca (ConvNeXt + KD), voice F2" src="assets/audio/F2_04_convnext.wav"></audio></div>
+          </div>
+        </article>
+        <article class="demo">
+          <div>
+            <h3 class="voice">Voice M2</h3>
+            <blockquote>Could you measure the shelf again, please?</blockquote>
+          </div>
+          <div class="players">
+            <div><p>tiny-voca baseline</p><audio controls preload="none" aria-label="tiny-voca baseline, voice M2" src="assets/audio/M2_02_baseline.wav"></audio></div>
+            <div><p>micro-voca (ConvNeXt + KD)</p><audio controls preload="none" aria-label="micro-voca (ConvNeXt + KD), voice M2" src="assets/audio/M2_02_convnext.wav"></audio></div>
+          </div>
+        </article>
+        <article class="demo">
+          <div>
+            <h3 class="voice">Voice M2</h3>
+            <blockquote>On this flask, as you say, there is a name written in red.</blockquote>
+          </div>
+          <div class="players">
+            <div><p>tiny-voca baseline</p><audio controls preload="none" aria-label="tiny-voca baseline, voice M2" src="assets/audio/M2_03_baseline.wav"></audio></div>
+            <div><p>micro-voca (ConvNeXt + KD)</p><audio controls preload="none" aria-label="micro-voca (ConvNeXt + KD), voice M2" src="assets/audio/M2_03_convnext.wav"></audio></div>
+          </div>
+        </article>
+        <article class="demo">
+          <div>
+            <h3 class="voice">Voice M2</h3>
+            <blockquote>Henry Tilney must know best.</blockquote>
+          </div>
+          <div class="players">
+            <div><p>tiny-voca baseline</p><audio controls preload="none" aria-label="tiny-voca baseline, voice M2" src="assets/audio/M2_04_baseline.wav"></audio></div>
+            <div><p>micro-voca (ConvNeXt + KD)</p><audio controls preload="none" aria-label="micro-voca (ConvNeXt + KD), voice M2" src="assets/audio/M2_04_convnext.wav"></audio></div>
+          </div>
+        </article>
+        </div>
+      </details>
+    </section>
+
+    <section id="training" class="section" aria-labelledby="training-title">
+      <div class="section-heading">
+        <h2 id="training-title">Training</h2>
+        <p>Each run used one RTX 4090, 16,018 training utterances and 104,737 steps. Adversarial training began at step 8,000. We chose checkpoints by mean <code>val_50</code> UTMOS.</p>
+      </div>
+      <div class="table-wrap" role="region" aria-label="Training statistics" tabindex="0">
+        <table>
+          <thead>
+            <tr><th scope="col">Model</th><th scope="col">Training time</th><th scope="col">Best step</th><th scope="col">Best val UTMOS</th></tr>
+          </thead>
+          <tbody>
+            <tr><th scope="row">Small Transformer</th><td>8.49 h</td><td>90,000</td><td>4.340</td></tr>
+            <tr><th scope="row">ConvNeXt from scratch</th><td>8.04 h</td><td>100,000</td><td>4.278</td></tr>
+            <tr class="featured"><th scope="row">ConvNeXt + distillation</th><td>9.75 h</td><td>90,000</td><td>4.308</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <figure>
+        <img src="assets/training.png" alt="Validation UTMOS rises from roughly 3.9–4.0 to roughly 4.3 over 105,000 steps. The distilled ConvNeXt leads early in training." width="1860" height="1080" loading="lazy">
+        <figcaption>Validation UTMOS during training. The dashed line is the original tiny-voca model.</figcaption>
+      </figure>
+    </section>
+
+    <section id="results" class="section" aria-labelledby="results-title">
+      <div class="section-heading">
+        <h2 id="results-title">Held-out results</h2>
+        <p><code>test_200</code> contains 100 utterances per voice. CPU throughput uses four ONNX Runtime threads in FP32 on an Intel Core i9-13900K.</p>
+      </div>
+      <div class="table-wrap" role="region" aria-label="Held-out model comparison" tabindex="0">
+        <table>
+          <thead>
+            <tr><th scope="col">Model</th><th scope="col">Parameters</th><th scope="col">UTMOS ↑</th><th scope="col">WER F2 / M2 ↓</th><th scope="col">CPU throughput ↑</th></tr>
+          </thead>
+          <tbody>
+            <tr><th scope="row">tiny-voca baseline</th><td>4.54M</td><td>4.354</td><td>2.57% / 1.52%</td><td>73.3×</td></tr>
+            <tr><th scope="row">Small Transformer</th><td>1.76M</td><td>4.317</td><td>2.07% / 1.24%</td><td>96.9×</td></tr>
+            <tr><th scope="row">ConvNeXt from scratch</th><td>1.66M</td><td>4.299</td><td>2.55% / 1.55%</td><td>147.9×</td></tr>
+            <tr class="featured"><th scope="row">ConvNeXt + distillation</th><td>1.66M</td><td>4.335</td><td>2.51% / 1.49%</td><td>142.3×</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="result-note">For ConvNeXt + distillation, the paired mean UTMOS difference from the baseline was −0.019 (95% bootstrap CI [−0.046, +0.007]). Its INT8 export scored 4.323.</p>
+      <figure>
+        <img src="assets/length-scaling.png" alt="At about 40 seconds, ConvNeXt plus distillation reaches 155 times realtime, Small Transformer reaches 20 times, and the baseline reaches 16 times." width="2220" height="1020" loading="lazy">
+        <figcaption>CPU latency and throughput as utterances get longer. At about 40 seconds, median latency was 283 ms for the distilled model, 2,114 ms for Small Transformer, and 2,625 ms for the baseline.</figcaption>
+      </figure>
+    </section>
+
+    <section class="section citation" aria-labelledby="citation-title">
+      <h2 id="citation-title">Citation</h2>
+      <pre><code>@misc{hargreaves2026microvoca,
+  title  = {Compressing tiny-voca for CPU Inference},
+  author = {Hargreaves, Bryant},
+  year   = {2026},
+  url    = {https://hargreaves.dev/micro-voca/}
+}</code></pre>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <p>Built on <a href="https://github.com/n4ze3m/tiny-voca">tiny-voca</a> by Muhammed Nazeem.</p>
+      <p>Page layout adapted from the <a href="https://github.com/eliahuhorwitz/Academic-project-page-template">Academic Project Page Template</a> and <a href="https://github.com/nerfies/nerfies.github.io">Nerfies</a>. Page template adaptations are available under <a rel="license" href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>.</p>
+    </div>
+  </footer>
+</body>
+</html>
