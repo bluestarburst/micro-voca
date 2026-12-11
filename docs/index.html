@@ -27,7 +27,7 @@
       <div class="paper-heading">
         <h1>Compressing tiny-voca<br>for CPU Inference</h1>
         <p class="author">Bryant Hargreaves</p>
-        <p class="summary">A 1.66M-parameter English voice for realtime use on a CPU. It keeps tiny-voca's source-filter head and replaces acoustic-frame attention with ConvNeXt.</p>
+        <p class="summary">A 1.66M-parameter English voice for realtime, on-device speech without a GPU or cloud service. It keeps tiny-voca's source-filter head and replaces acoustic-frame attention with ConvNeXt.</p>
         <div class="actions">
           <a class="button primary" href="assets/paper.pdf">Read the paper <span aria-hidden="true">↗</span></a>
           <a class="button" href="https://github.com/bluestarburst/micro-voca/releases/tag/v1.0.0">Download weights <span aria-hidden="true">↗</span></a>
@@ -45,7 +45,7 @@
   <main id="main" class="wrap">
     <section class="section abstract" aria-labelledby="abstract-title">
       <h2 id="abstract-title">Abstract</h2>
-      <p>I like building realtime systems, and for speech on a CPU the smaller the model, the closer it gets to answering without a noticeable wait. tiny-voca is a 4.54M-parameter English text-to-speech model that already runs faster than realtime on a CPU. I wanted to see how much smaller it could get before it sounded worse, and whether a smaller version could stay fast on long passages, where its frame-level Transformer layers slow down with every extra second of audio. A Vocos post-filter, borrowed from a German tiny-voca adaptation, made things worse: mean UTMOS fell from 4.35 to 3.25 and CPU throughput more than halved. I then replaced the frame-level Transformers with ConvNeXt blocks, whose cost grows linearly with length, and trained the new model with the original as its teacher. It has 1.66M parameters, 37% of the original, and scores 4.335 UTMOS on 200 held-out utterances against the original's 4.354, ahead of a Transformer of similar size (4.317). On 40-second utterances it runs at 155× realtime on four CPU threads, where the original manages 16×. When shrinking a small speech model, the layers that run once per acoustic frame are the place to start.</p>
+      <p>Many consumer applications, such as voice assistants and screen readers, are expected to respond in realtime. Language models now generate text quickly, but turning that text into speech often depends on a GPU or a cloud service, which adds delay and cost and leaves out users without that hardware. A text-to-speech (TTS) model that runs on an ordinary CPU addresses both problems. tiny-voca is a 4.54M-parameter English TTS model that already runs faster than realtime on a CPU. This paper asks how much smaller it can get before quality drops, and whether a smaller version can stay fast on long passages, where its frame-level Transformer layers slow down with every extra second of audio. A Vocos post-filter, borrowed from a German tiny-voca adaptation, lowered mean UTMOS from 4.35 to 3.25 and more than halved CPU throughput. Replacing the frame-level Transformers with ConvNeXt blocks, whose cost grows linearly with length, and training with the original model as teacher gives a 1.66M-parameter model (37% of the original) that scores 4.335 UTMOS on 200 held-out utterances against the original's 4.354, ahead of a Transformer of similar size (4.317). On 40-second utterances it runs at 155× realtime on four CPU threads, compared with 16× for the original.</p>
     </section>
 
     <section id="audio" class="section" aria-labelledby="audio-title">
