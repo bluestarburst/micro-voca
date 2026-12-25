@@ -14,6 +14,7 @@ Datasets, model weights, run outputs and evaluation sentence lists are not inclu
 - `src/tiny_voca/model.py`
 - `src/tiny_voca/prepare.py`
 - `src/tiny_voca/train.py`
+- `tests/test_model.py`
 
 ## Added files
 

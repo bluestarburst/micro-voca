@@ -29,6 +29,7 @@ from .text import FRONTENDS, frontend_fingerprint, frontend_identity, set_fronte
 
 WEIGHTS = {"duration": 1.0, "pause": 1.0, "pitch": 2.0, "pitch_spread": 2.0, "voicing": 1.0, "energy": 1.0, "mel_head": 2.0,
            "stft": 2.0, "mel": 10.0}
+WAVEFORM_TERMS = ("stft", "mel")    # the only terms whose gradient passes through the waveform
 SEMITONES = 12 / math.log(2)
 
 
@@ -92,6 +93,7 @@ class TrainingSystem(nn.Module):
         terms = dict(duration=duration, pause=pause, pitch=pitch, pitch_spread=pitch_spread, voicing=voicing, energy=energy,
                      mel_head=mel_head, stft=stft, mel=mel)
         loss = sum(weights[name] * value for name, value in terms.items())
+        other = sum(weights[name] * value for name, value in terms.items() if name not in WAVEFORM_TERMS)
         with torch.no_grad():
             voiced = sung
             predicted = m.predict_durations(hidden, token_mask, batch["tokens"])
@@ -106,7 +108,7 @@ class TrainingSystem(nn.Module):
                 pause_length_ratio=(predicted * pausable).sum() / pause_frames,
                 duration_length_ratio=(predicted_frames / lengths).mean(),
                 duration_length_error=((predicted_frames - lengths).abs() / lengths).mean())
-        return loss, terms, {"wave": wave, "reconstruction": weights["stft"] * stft + weights["mel"] * mel}
+        return loss, terms, {"wave": wave, "other": other, "reconstruction": weights["stft"] * stft + weights["mel"] * mel}
 
 
 def crops(fake, real, lengths, size, count):
@@ -140,6 +142,7 @@ def optimize_step(system, critics, optimizer, critic_optimizer, batch, step, rec
     optimizer.zero_grad(set_to_none=True)
     probability = teacher_probability(step, recipe["teacher_hold"], recipe["teacher_ramp"], recipe["teacher_final"])
     loss, metrics, auxiliary = system.objective(batch, probability, weights)
+    other = auxiliary["other"]
     if teacher is not None and distill_fn is not None:
         student_aux = collect_distill_targets(system.model, batch)
         # no_grad (not inference_mode): teacher tensors must be usable next to an autograd graph.
@@ -149,6 +152,7 @@ def optimize_step(system, critics, optimizer, critic_optimizer, batch, step, rec
         d_scale = distill_scale(step, recipe["steps"], recipe.get("distill_weight", 1.0))
         distill_loss, distill_logs = distill_fn(student_aux, teacher_aux)
         loss = loss + d_scale * distill_loss
+        other = other + d_scale * distill_loss
         metrics.update({k: torch.tensor(v, device=loss.device) for k, v in distill_logs.items()})
         metrics["distill_scale"] = torch.tensor(d_scale, device=loss.device)
     if step >= recipe["gan_start"]:
@@ -169,14 +173,18 @@ def optimize_step(system, critics, optimizer, critic_optimizer, batch, step, rec
             # adversarial gradient was under 1% of the spectral one, i.e. switched off.
             # Scale the GAN term so that, inside the windows the critics saw, its
             # gradient is ``gan_ratio`` times the reconstruction gradient.
-            reconstruction_gradient = torch.autograd.grad(auxiliary["reconstruction"], wave, retain_graph=True)[0].gather(1, index)
-            gan_gradient = torch.autograd.grad(gan, wave, retain_graph=True)[0].gather(1, index)
+            reconstruction_full = torch.autograd.grad(auxiliary["reconstruction"], wave)[0]
+            gan_full = torch.autograd.grad(gan, wave)[0]
+            reconstruction_gradient, gan_gradient = reconstruction_full.gather(1, index), gan_full.gather(1, index)
             ramp = min(1.0, (step - recipe["gan_start"] + 1) / max(recipe["gan_ramp"], 1))
             scale = (recipe["gan_ratio"] * ramp * reconstruction_gradient.norm() / gan_gradient.norm().clamp_min(1e-12))
             scale = scale.clamp(max=recipe["gan_scale_max"]).detach()
             loss = loss + scale * gan
             metrics.update(discriminator=d_loss, adversarial=adversarial, feature_matching=matching, gan_scale=scale)
-            loss.backward()
+            # Both gradients at the waveform are known now, so continue from there into the
+            # generator. loss.backward() would run the critics and the spectral loss
+            # backwards a second time to arrive at this same sum.
+            torch.autograd.backward([other, wave], [None, reconstruction_full + scale * gan_full])
         finally:
             critics.requires_grad_(True)
     else:
