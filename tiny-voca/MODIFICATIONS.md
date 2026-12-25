@@ -44,5 +44,7 @@ Datasets, model weights, run outputs and evaluation sentence lists are not inclu
 - `src/tiny_voca/phase4_final.py`
 - `src/tiny_voca/prepare_from_wavs.py`
 - `src/tiny_voca/smoke_vocos_recipe.py`
+- `src/tiny_voca/scoring.py`
+- `tests/test_scoring.py`
 - `src/tiny_voca/train_vocoder.py`
 - `src/tiny_voca/verify_pairs.py`
