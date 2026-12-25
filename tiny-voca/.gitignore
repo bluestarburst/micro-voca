@@ -1,0 +1,25 @@
+__pycache__/
+*.pyc
+*.egg-info/
+.venv/
+.DS_Store
+data/
+runs/
+*.pt
+*.onnx
+*.wav
+*.flac
+.env
+ops/
+web/public/assets/
+web/.wrangler/
+node_modules/
+js/tiny-voca.gguf
+
+# Local training files
+weights/
+eval_out/
+samples_out/
+eval_sets/
+.cache/
+*.onnx
