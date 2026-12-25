@@ -175,6 +175,65 @@ class ModelTests(unittest.TestCase):
         balanced = torch.autograd.grad(scale.detach() * gan, wave)[0].gather(1, index)
         self.assertAlmostEqual(float(balanced.norm() / reconstruction.norm()), 0.7, places=4)
 
+    def test_adversarial_step_gradients_equal_a_full_backward_pass(self):
+        # optimize_step backpropagates the adversarial and spectral terms once and continues from
+        # the waveform. The result must be the gradient of the whole loss, as loss.backward() gives.
+        from tiny_voca.distill import TeacherDistillationLoss, collect_distill_targets, distill_scale
+        from tiny_voca.losses import generator_gan_loss
+        from tiny_voca.train import crops
+
+        class Recorder:
+            """Stands in for an optimizer, so the weights stay as they were."""
+            param_groups = ()
+
+            def __init__(self, module):
+                self.module = module
+
+            def zero_grad(self, set_to_none=True):
+                self.module.zero_grad(set_to_none=set_to_none)
+
+            def step(self):
+                pass
+
+        c, step = small_config(), 1
+        recipe = {**RECIPE, "grad_clip": 1e12, "steps": 10}
+        batch = collate([sample(c), sample(c, voice=1, durations=(5, 6, 7, 6, 12, 3, 6, 14, 7, 6, 0, 8))])
+        for distilled in (False, True):
+            with self.subTest(distilled=distilled):
+                torch.manual_seed(3)
+                system, critics = TrainingSystem(c), Discriminators(periods=(2, 3), resolutions=((256, 64),))
+                teacher = TrainingSystem(c).model.requires_grad_(False) if distilled else None
+                distill = TeacherDistillationLoss(student_dim=c.channels, teacher_dim=c.channels) if distilled else None
+
+                torch.manual_seed(11)
+                metrics = optimize_step(system, critics, Recorder(system), Recorder(critics), batch, step, recipe,
+                                        teacher=teacher, distill_fn=distill)
+                actual = {name: p.grad.clone() for name, p in system.named_parameters() if p.grad is not None}
+
+                torch.manual_seed(11)
+                system.zero_grad(set_to_none=True)
+                loss, _, auxiliary = system.objective(batch, teacher_probability(step, 1, 1, 0.0))
+                if distilled:
+                    loss = loss + distill_scale(step, recipe["steps"], 1.0) * distill(
+                        collect_distill_targets(system.model, batch), collect_distill_targets(teacher, batch))[0]
+                wave = auxiliary["wave"]
+                fake, real, index = crops(wave, batch["wave"], batch["frame_lengths"] * c.hop, recipe["crop_samples"], recipe["crops"])
+                with torch.no_grad():
+                    real_features = critics(real)
+                adversarial, matching = generator_gan_loss(real_features, critics(fake))
+                gan = adversarial + recipe["feature_matching"] * matching
+                first = torch.autograd.grad(auxiliary["reconstruction"], wave, retain_graph=True)[0].gather(1, index)
+                second = torch.autograd.grad(gan, wave, retain_graph=True)[0].gather(1, index)
+                scale = recipe["gan_ratio"] * 0.5 * first.norm() / second.norm()
+                (loss + scale * gan).backward()
+                expected = {name: p.grad for name, p in system.named_parameters() if p.grad is not None}
+
+                self.assertAlmostEqual(metrics["gan_scale"], float(scale), delta=1e-5 * float(scale))
+                self.assertEqual(actual.keys(), expected.keys())
+                largest = max(float(g.abs().max()) for g in expected.values())
+                for name, gradient in expected.items():
+                    torch.testing.assert_close(actual[name], gradient, rtol=1e-4, atol=1e-6 * largest, msg=lambda m, n=name: f"{n}: {m}")
+
     def test_pause_tokens_vanish_unless_predicted_present_and_pitch_range_scales_movement(self):
         model = TinyVoca(small_config()).eval()
         tokens = sample(small_config())["tokens"][None]
