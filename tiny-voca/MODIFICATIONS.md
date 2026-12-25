@@ -46,6 +46,8 @@ Datasets, model weights, run outputs and evaluation sentence lists are not inclu
 - `src/tiny_voca/runlock.py`
 - `tests/test_runlock.py`
 - `src/tiny_voca/smoke_vocos_recipe.py`
+- `src/tiny_voca/scoring.py`
+- `tests/test_scoring.py`
 - `src/tiny_voca/train_vocoder.py`
 - `tests/test_train_vocoder.py`
 - `src/tiny_voca/verify_pairs.py`

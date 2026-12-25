@@ -17,17 +17,13 @@ import numpy as np
 import torch
 
 from .export import export
-from .infer import load_model, speak_text
 from .phase2_test200_gate import (
-    _ort_session,
     bootstrap_ci,
     export_pair,
-    load_utmos,
     onnx_xrt,
     pytorch_xrt,
-    score_utmos,
-    whisper_wer,
 )
+from .scoring import load_asr, load_utmos, ort_session as _ort_session, score_checkpoint, score_onnx
 from .text import phonemize, set_frontend
 
 SYSTEMS = [
@@ -58,23 +54,8 @@ def wilcoxon_p(delta: np.ndarray) -> float:
         return float("nan")
 
 
-@torch.inference_mode()
-def eval_pytorch_full(ckpt: Path, rows: list[dict], device: str, utmos_model, asr) -> dict:
-    model = load_model(ckpt, device, check_frontend=False)
-    per = {"F2": {"utmos": [], "wer": [], "ids": []}, "M2": {"utmos": [], "wer": [], "ids": []}}
-    for i, row in enumerate(rows):
-        voice = row["voice"]
-        wave, _ = speak_text(model, row["text"], voice=voice, peak=None)
-        wave = wave.detach().float().cpu()
-        per[voice]["ids"].append(row["id"])
-        if utmos_model is not None:
-            per[voice]["utmos"].append(score_utmos(utmos_model, wave, device))
-        if asr is not None:
-            w = whisper_wer(asr, row["text"], wave.numpy())
-            if w is not None:
-                per[voice]["wer"].append(w)
-        if (i + 1) % 25 == 0:
-            print(json.dumps({"ckpt": str(ckpt), "progress": i + 1, "total": len(rows)}), flush=True)
+def summarize(per: dict) -> dict:
+    """Means and confidence intervals of the per-utterance scores."""
     out = {"per_voice": {}}
     for voice in ("F2", "M2"):
         mean, ci = bootstrap_ci(per[voice]["utmos"])
@@ -86,44 +67,6 @@ def eval_pytorch_full(ckpt: Path, rows: list[dict], device: str, utmos_model, as
             "utmos": per[voice]["utmos"],
             "wer": per[voice]["wer"],
         }
-    f2, m2 = out["utmos_f2"]["mean"], out["utmos_m2"]["mean"]
-    out["utmos_mean"] = 0.5 * (f2 + m2) if f2 == f2 and m2 == m2 else float("nan")
-    return out
-
-
-@torch.inference_mode()
-def eval_onnx_full(onnx_path: Path, rows: list[dict], device: str, utmos_model, asr, threads: int = 4) -> dict:
-    sess = _ort_session(onnx_path, threads)
-    per = {"F2": {"utmos": [], "wer": [], "ids": []}, "M2": {"utmos": [], "wer": [], "ids": []}}
-    for i, row in enumerate(rows):
-        voice = row["voice"]
-        phones = phonemize(row["text"])
-        feeds = {
-            "tokens": np.asarray([phones.ids], dtype=np.int64),
-            "stress": np.asarray([phones.stress], dtype=np.int64),
-            "voice": np.asarray([0 if voice == "F2" else 1], dtype=np.int64),
-            "speed": np.asarray([1.0], dtype=np.float32),
-            "pitch_shift": np.asarray([0.0], dtype=np.float32),
-            "pitch_range": np.asarray([1.0], dtype=np.float32),
-        }
-        audio, _ = sess.run(None, feeds)
-        wave = torch.from_numpy(np.asarray(audio).reshape(-1).astype(np.float32))
-        per[voice]["ids"].append(row["id"])
-        if utmos_model is not None:
-            per[voice]["utmos"].append(score_utmos(utmos_model, wave, device))
-        if asr is not None:
-            w = whisper_wer(asr, row["text"], wave.numpy())
-            if w is not None:
-                per[voice]["wer"].append(w)
-        if (i + 1) % 25 == 0:
-            print(json.dumps({"onnx": str(onnx_path), "progress": i + 1, "total": len(rows)}), flush=True)
-    out = {"per_voice": {}}
-    for voice in ("F2", "M2"):
-        mean, ci = bootstrap_ci(per[voice]["utmos"])
-        out[f"utmos_{voice.lower()}"] = {"mean": mean, "ci95": list(ci), "n": len(per[voice]["utmos"])}
-        wers = per[voice]["wer"]
-        out[f"wer_{voice.lower()}"] = float(np.mean(wers)) if wers else float("nan")
-        out["per_voice"][voice] = {"ids": per[voice]["ids"], "utmos": per[voice]["utmos"], "wer": per[voice]["wer"]}
     f2, m2 = out["utmos_f2"]["mean"], out["utmos_m2"]["mean"]
     out["utmos_mean"] = 0.5 * (f2 + m2) if f2 == f2 and m2 == m2 else float("nan")
     return out
@@ -492,7 +435,11 @@ def main():
     parser.add_argument("--skip-int8-quality", action="store_true")
     parser.add_argument("--skip-length", action="store_true")
     parser.add_argument("--skip-figs", action="store_true")
+    parser.add_argument("--score-cache", type=Path, default=Path("runs/score_cache"),
+                        help="Reuse UTMOS/WER of a checkpoint already scored with the same content, sentences and settings")
+    parser.add_argument("--no-score-cache", action="store_true", help="Score every system again")
     args = parser.parse_args()
+    cache_dir = None if args.no_score_cache else args.score_cache
 
     set_frontend(args.frontend)
     rows = [json.loads(l) for l in args.eval_set.read_text(encoding="utf-8").splitlines() if l.strip()]
@@ -512,24 +459,18 @@ def main():
         sizes[name] = export_pair(ckpt, args.onnx_dir, name)
 
     utmos = load_utmos(args.device)
-    asr = None
-    try:
-        from faster_whisper import WhisperModel
-
-        asr = WhisperModel("small.en", device="cpu", compute_type="int8")
-    except Exception as exc:
-        print(json.dumps({"asr_unavailable": str(exc)}), flush=True)
+    asr = load_asr()
 
     quality = {}
     for name, ckpt, _ in SYSTEMS:
         print(json.dumps({"eval": name}), flush=True)
-        quality[name] = eval_pytorch_full(ckpt, rows, args.device, utmos, asr)
+        quality[name] = summarize(score_checkpoint(ckpt, rows, args.device, utmos, asr, cache_dir))
 
     if not args.skip_int8_quality:
         print(json.dumps({"eval": "convnext_distill_int8"}), flush=True)
-        quality["convnext_distill_int8"] = eval_onnx_full(
-            Path(sizes["convnext_distill"]["onnx_int8"]), rows, args.device, utmos, asr, threads=4
-        )
+        quality["convnext_distill_int8"] = summarize(score_onnx(
+            Path(sizes["convnext_distill"]["onnx_int8"]), rows, args.device, utmos, asr, threads=4, cache_dir=cache_dir
+        ))
 
     paired = {}
     for name in ("small_transformer", "convnext_scratch", "convnext_distill"):

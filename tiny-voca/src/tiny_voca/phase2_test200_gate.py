@@ -15,6 +15,7 @@ import torch
 
 from .export import export, example_inputs
 from .infer import load_model, speak_text
+from .scoring import load_asr, load_utmos, ort_session as _ort_session, score_checkpoint
 from .text import set_frontend
 
 
@@ -26,37 +27,6 @@ def bootstrap_ci(values, n=2000, alpha=0.05, seed=0):
     means = [values[rng.integers(0, len(values), len(values))].mean() for _ in range(n)]
     lo, hi = np.quantile(means, [alpha / 2, 1 - alpha / 2])
     return float(values.mean()), (float(lo), float(hi))
-
-
-def load_utmos(device):
-    return torch.hub.load("tarepan/SpeechMOS:v1.2.0", "utmos22_strong", trust_repo=True).to(device).eval()
-
-
-def score_utmos(model, wave: torch.Tensor, device: str) -> float:
-    import torchaudio
-
-    audio = wave.unsqueeze(0).to(device)
-    audio = torchaudio.functional.resample(audio, 24000, 16000)
-    return float(model(audio, 16000).item())
-
-
-def whisper_wer(asr, text: str, wave: np.ndarray) -> float | None:
-    if asr is None:
-        return None
-    import re
-
-    import librosa
-    from jiwer import wer
-
-    audio = wave.astype(np.float32)
-    audio = librosa.resample(audio, orig_sr=24000, target_sr=16000)
-    segments, _ = asr.transcribe(audio, language="en", beam_size=1)
-    hyp = " ".join(s.text for s in segments).strip().lower()
-    ref = re.sub(r"\s+", " ", re.sub(r"[^a-z0-9' ]", " ", text.lower())).strip()
-    hyp = re.sub(r"\s+", " ", re.sub(r"[^a-z0-9' ]", " ", hyp)).strip()
-    if not ref:
-        return None
-    return float(wer(ref, hyp)) * 100.0
 
 
 def export_pair(ckpt: Path, out_dir: Path, stem: str) -> dict:
@@ -82,22 +52,8 @@ def export_pair(ckpt: Path, out_dir: Path, stem: str) -> dict:
     }
 
 
-@torch.inference_mode()
-def eval_pytorch(ckpt: Path, rows: list[dict], device: str, utmos_model, asr) -> dict:
-    model = load_model(ckpt, device, check_frontend=False)
-    per = {"F2": {"utmos": [], "wer": []}, "M2": {"utmos": [], "wer": []}}
-    for i, row in enumerate(rows):
-        voice = row["voice"]
-        wave, _ = speak_text(model, row["text"], voice=voice, peak=None)
-        wave = wave.detach().float().cpu()
-        if utmos_model is not None:
-            per[voice]["utmos"].append(score_utmos(utmos_model, wave, device))
-        if asr is not None:
-            w = whisper_wer(asr, row["text"], wave.numpy())
-            if w is not None:
-                per[voice]["wer"].append(w)
-        if (i + 1) % 25 == 0:
-            print(json.dumps({"ckpt": str(ckpt), "progress": i + 1, "total": len(rows)}), flush=True)
+def eval_pytorch(ckpt: Path, rows: list[dict], device: str, utmos_model, asr, cache_dir: Path | None = None) -> dict:
+    per = score_checkpoint(ckpt, rows, device, utmos_model, asr, cache_dir)
     out = {}
     for voice in ("F2", "M2"):
         mean, ci = bootstrap_ci(per[voice]["utmos"])
@@ -127,15 +83,6 @@ def pytorch_xrt(ckpt: Path, rows: list[dict], threads: int, warmup: int = 3, lim
         if len(xs) >= limit:
             break
     return {"x_realtime_median": float(np.median(xs)), "x_realtime_mean": float(np.mean(xs)), "n": len(xs), "threads": threads}
-
-
-def _ort_session(path: Path, threads: int):
-    import onnxruntime as ort
-
-    opts = ort.SessionOptions()
-    opts.intra_op_num_threads = threads
-    opts.inter_op_num_threads = 1
-    return ort.InferenceSession(str(path), sess_options=opts, providers=["CPUExecutionProvider"])
 
 
 def onnx_xrt(onnx_path: Path, rows: list[dict], threads: int, warmup: int = 3, limit: int = 20) -> dict:
@@ -210,7 +157,11 @@ def main():
     parser.add_argument("--frontend", default="own")
     parser.add_argument("--no-asr", action="store_true")
     parser.add_argument("--rtf-limit", type=int, default=24)
+    parser.add_argument("--score-cache", type=Path, default=Path("runs/score_cache"),
+                        help="Reuse UTMOS/WER of a checkpoint already scored with the same content, sentences and settings")
+    parser.add_argument("--no-score-cache", action="store_true", help="Score every system again")
     args = parser.parse_args()
+    cache_dir = None if args.no_score_cache else args.score_cache
 
     set_frontend(args.frontend)
     rows = [json.loads(l) for l in args.eval_set.read_text(encoding="utf-8").splitlines() if l.strip()]
@@ -223,19 +174,12 @@ def main():
     }
 
     utmos = load_utmos(args.device)
-    asr = None
-    if not args.no_asr:
-        try:
-            from faster_whisper import WhisperModel
-
-            asr = WhisperModel("small.en", device="cpu", compute_type="int8")
-        except Exception as exc:
-            print(json.dumps({"asr_unavailable": str(exc)}), flush=True)
+    asr = None if args.no_asr else load_asr()
 
     print(json.dumps({"eval_baseline": True, "n": len(rows)}), flush=True)
-    base_eval = eval_pytorch(args.baseline, rows, args.device, utmos, asr)
+    base_eval = eval_pytorch(args.baseline, rows, args.device, utmos, asr, cache_dir)
     print(json.dumps({"eval_student": True}), flush=True)
-    stud_eval = eval_pytorch(args.student, rows, args.device, utmos, asr)
+    stud_eval = eval_pytorch(args.student, rows, args.device, utmos, asr, cache_dir)
 
     # CPU benches on a short balanced subset (first 12 F2 + 12 M2 from test_200).
     bench_rows = [r for r in rows if r["voice"] == "F2"][:12] + [r for r in rows if r["voice"] == "M2"][:12]
