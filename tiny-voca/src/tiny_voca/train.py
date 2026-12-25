@@ -24,6 +24,7 @@ from .infer import load_model, speak_text
 from .losses import Discriminators, SpectralLoss, discriminator_loss, generator_gan_loss, masked_mean
 from .metrics_logger import MetricsLogger
 from .model import TinyVoca
+from .runlock import hold
 from .text import FRONTENDS, frontend_fingerprint, frontend_identity, set_frontend
 
 WEIGHTS = {"duration": 1.0, "pause": 1.0, "pitch": 2.0, "pitch_spread": 2.0, "voicing": 1.0, "energy": 1.0, "mel_head": 2.0,
@@ -429,11 +430,12 @@ def main():
     if train.annotation != validation.annotation:
         raise ValueError("train and validation manifests come from different annotation runs")
     if args.output.exists() and not args.resume:
-        # Allow redirected launcher logs (*.log / *.err) and an empty TensorBoard dir.
+        # Allow redirected launcher logs (*.log / *.err), the run lock and an empty TensorBoard dir.
         blockers = [p for p in args.output.iterdir()
-                    if p.name not in {"tb"} and p.suffix.lower() not in {".log", ".err"}]
+                    if p.name not in {"tb"} and p.suffix.lower() not in {".log", ".err", ".lock"}]
         if blockers:
             raise FileExistsError("output directory is not empty; use --resume or a new directory")
+    run_lock = hold(args.output)    # held until this process ends, so that a watcher can tell a crash from slow progress
     pool = balanced_indices(train, args.subset) if args.subset else list(range(len(train)))
     validation_indices = balanced_indices(validation, args.validation_size)
     if not args.no_preload:
@@ -609,6 +611,7 @@ def main():
             break
     if tb is not None:
         tb.close()
+    run_lock.close()
 
 
 if __name__ == "__main__":

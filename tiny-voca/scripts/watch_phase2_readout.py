@@ -1,12 +1,16 @@
-"""Poll Phase 2 run until finished, then write PHASE2_READOUT.md."""
+"""Poll Phase 2 run until finished, then write PHASE2_READOUT.md.
+
+Exits with an error when the training process dies first, instead of waiting forever.
+"""
 
 from __future__ import annotations
 
 import json
 import subprocess
 import sys
-import time
 from pathlib import Path
+
+from tiny_voca.runlock import TrainingStopped, wait_until_finished
 
 RUN = Path("runs/convnext_distill_104k")
 TARGET = 104737
@@ -31,12 +35,11 @@ def last_step() -> int:
 
 
 def main() -> None:
-    while True:
-        step = last_step()
-        print(f"[watch] step={step}", flush=True)
-        if step >= TARGET and (RUN / "inference.pt").exists():
-            break
-        time.sleep(300)
+    try:
+        wait_until_finished(RUN, lambda: last_step() >= TARGET and (RUN / "inference.pt").exists(),
+                            report=lambda: print(f"[watch] step={last_step()}", flush=True))
+    except TrainingStopped as stopped:
+        raise SystemExit(f"[watch] {stopped}")
     print("[watch] launching morning readout", flush=True)
     subprocess.check_call(
         [
