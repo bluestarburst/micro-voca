@@ -114,6 +114,11 @@ def quick_val_utmos(vocos, pairs_jsonl: Path, device: str, utmos_model, n_per_vo
     return scores
 
 
+def dropped_too_far(start: float, score: float, limit: float) -> bool:
+    """Whether ``score`` is more than ``limit`` below ``start``. Never true without two real scores."""
+    return bool(np.isfinite(start) and np.isfinite(score) and start - score > limit)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--train-pairs", type=Path, required=True)
@@ -133,7 +138,9 @@ def main():
     parser.add_argument("--pretrained", default="charactr/vocos-mel-24khz")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--wandb", action="store_true", help="Mirror to W&B only if WANDB_API_KEY is set")
-    parser.add_argument("--no-utmos-val", action="store_true", help="Skip UTMOS during training (faster)")
+    parser.add_argument("--no-utmos-val", action="store_true", help="Skip UTMOS during training (faster); also turns off early stopping")
+    parser.add_argument("--max-utmos-drop", type=float, default=0.25,
+                        help="Stop when validation UTMOS is this far below the untrained starting model ('inf' never stops)")
     args = parser.parse_args()
 
     random.seed(args.seed)
@@ -182,6 +189,14 @@ def main():
         gt, _ = sf.read(row["gt_wav"], dtype="float32")
         logger.log_audio(f"val/{voice}_dsp_baseline", dsp[:48000], 0)
         logger.log_audio(f"val/{voice}_gt", gt[:48000], 0)
+
+    # Score the starting model with the checks used below. A fine-tune that ends up well under it is not worth finishing.
+    start = {"loss_mel": quick_val_mel(vocos, args.val_pairs, device),
+             **quick_val_utmos(vocos, args.val_pairs, device, utmos_model)}
+    logger.log_scalars("val", 0, {k: v for k, v in start.items() if np.isfinite(v)})
+    print(f"starting model {start}", flush=True)
+    if not np.isfinite(start["utmos_mean"]):
+        print("no UTMOS for the starting model: early stopping is off", flush=True)
 
     for step in range(1, args.steps + 1):
         try:
@@ -267,6 +282,13 @@ def main():
                 best = {"step": step, "val_mel": val_mel, "utmos_mean": score, "path": str(ckpt_path)}
                 (out / "best_ckpt.json").write_text(json.dumps(best, indent=2), encoding="utf-8")
                 torch.save({"step": step, "state_dict": vocos.state_dict(), "pretrained": args.pretrained}, out / "best.pt")
+
+            if step < args.steps and dropped_too_far(start["utmos_mean"], score, args.max_utmos_drop):
+                stopped = {"step": step, "utmos_mean": score, "start_utmos_mean": start["utmos_mean"],
+                           "max_utmos_drop": args.max_utmos_drop}
+                (out / "early_stop.json").write_text(json.dumps(stopped, indent=2), encoding="utf-8")
+                print(f"EARLY STOP {json.dumps(stopped)}", flush=True)
+                break
 
     logger.close()
     print("done", best)
