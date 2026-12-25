@@ -1,4 +1,7 @@
-"""After convnext_scratch finishes, launch small_transformer, then Phase 3 readout."""
+"""After convnext_scratch finishes, launch small_transformer, then Phase 3 readout.
+
+Exits with an error when convnext_scratch dies first, instead of waiting forever.
+"""
 
 from __future__ import annotations
 
@@ -6,8 +9,9 @@ import json
 import os
 import subprocess
 import sys
-import time
 from pathlib import Path
+
+from tiny_voca.runlock import TrainingStopped, wait_until_finished
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRATCH = ROOT / "runs" / "convnext_scratch_104k"
@@ -77,9 +81,11 @@ def launch_small_transformer() -> None:
 
 
 def main() -> None:
-    while not train_finished(SCRATCH):
-        print(f"[watch3] scratch_step={last_step(SCRATCH)}", flush=True)
-        time.sleep(300)
+    try:
+        wait_until_finished(SCRATCH, lambda: train_finished(SCRATCH),
+                            report=lambda: print(f"[watch3] scratch_step={last_step(SCRATCH)}", flush=True))
+    except TrainingStopped as stopped:
+        raise SystemExit(f"[watch3] {stopped}")
     print("[watch3] scratch done", flush=True)
     if not train_finished(SMALL):
         launch_small_transformer()
